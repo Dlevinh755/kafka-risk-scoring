@@ -178,5 +178,6 @@ def test_the_history_group_reads_the_columns_the_history_step_adds(raw_train):
     assert F.FeatureBuilder(("history",)).transform(raw_train.head(5)).isna().all().all()
 
 
-def test_the_default_feature_set_is_unchanged_by_the_history_group(raw_train):
-    assert not set(H.COLUMNS) & set(F.feature_columns())
+def test_the_shipped_feature_set_contains_the_history_columns():
+    assert set(H.COLUMNS) <= set(F.feature_columns())
+    assert not set(H.COLUMNS) & set(F.feature_columns(F.ORIGINAL_GROUPS))        # the first 19-feature set had no history

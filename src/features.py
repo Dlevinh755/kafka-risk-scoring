@@ -57,8 +57,8 @@ GROUPS: dict[str, list[str]] = {
     "categorical": CAT_COLS,
 }
 CATEGORICAL_FEATURES = set(CAT_COLS) | {"ua_major"}
-DEFAULT_GROUPS = ("numeric", "payload", "perms_count", "time")
-ORIGINAL_GROUPS = ("numeric", "numeric_extra", "payload", "perms_count", "time", "categorical")  # the first 19-feature set
+DEFAULT_GROUPS = ("numeric", "payload", "perms_count", "time", "history")
+ORIGINAL_GROUPS = ("numeric", "numeric_extra", "payload", "perms_count", "time", "categorical")  # the first 19-feature set, no history
 
 NUMERIC_RAW_COLS = LOG_COLS + PLAIN_NUM_COLS  # the raw numeric columns the shipped model reads
 

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from src import features as F
+from src import history as H
 
 # ---------------------------------------------------------------- parsing primitives
 
@@ -139,10 +140,10 @@ def test_groups_select_columns():
 
 
 def test_builder_on_real_training_data(raw_train):
-    out = F.FeatureBuilder().transform(raw_train)
+    out = F.FeatureBuilder().transform(H.add_history_columns(raw_train))
     assert list(out.columns) == F.feature_columns() and len(out) == len(raw_train)
-    # Only the one optional column is ever missing in the training data.
-    assert set(out.columns[out.isna().any()]) == {"sensor_consistency"}
+    # Missing in the training data: the one optional column, and the history columns of each account's first session.
+    assert set(out.columns[out.isna().any()]) == {"sensor_consistency"} | set(H.COLUMNS)
     # The columns of the first 19-feature set can still be rebuilt for ablations (battery_level is missing there too).
     original = F.FeatureBuilder(F.ORIGINAL_GROUPS).transform(raw_train)
     assert original.shape[1] == 19 and set(original.columns[original.isna().any()]) == {"sensor_consistency", "battery_level"}
@@ -180,11 +181,12 @@ def test_exactly_the_eight_known_bad_stream_records_are_flagged(raw_stream):
 
 
 def test_pipeline_scores_every_stream_record_including_the_bad_ones(raw_train, raw_stream):
+    train, stream = H.add_history_columns(raw_train), H.add_history_columns(raw_stream)   # the history step comes before the model
     model = F.make_pipeline()
-    model.fit(raw_train, raw_train["label"].astype(int))
-    p = model.predict_proba(raw_stream)[:, 1]
+    model.fit(train, raw_train["label"].astype(int))
+    p = model.predict_proba(stream)[:, 1]
     assert len(p) == len(raw_stream) and not np.isnan(p).any() and ((p >= 0) & (p <= 1)).all()
     # sanity only, not a quality claim: the model separates the training labels well above chance
-    train_p = model.predict_proba(raw_train)[:, 1]
+    train_p = model.predict_proba(train)[:, 1]
     from sklearn.metrics import roc_auc_score
     assert roc_auc_score(raw_train["label"].astype(int), train_p) > 0.8

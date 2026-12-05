@@ -26,12 +26,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
 from src import features as F
+from src import history as H
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 MODELS_DIR = ROOT / "models"
 
-MODEL_VERSION = "0.2.0"
+MODEL_VERSION = "0.3.0"
 SEED = 0
 N_SPLITS = 5
 N_BOOTSTRAP = 500
@@ -117,6 +118,7 @@ def run_experiments(X, y, splits) -> dict:
                          "balanced": evaluate(lambda: make_logistic(class_weight="balanced"))},
         "feature_groups": {
             "default": evaluate(lambda: make_logistic(default)),
+            "without_history": evaluate(lambda: make_logistic(tuple(g for g in default if g != "history"))),
             "original_19_features": evaluate(lambda: make_logistic(F.ORIGINAL_GROUPS)),
             "without_time": evaluate(lambda: make_logistic(tuple(g for g in default if g != "time"))),
             "without_permission_count": evaluate(lambda: make_logistic(tuple(g for g in default if g != "perms_count"))),
@@ -153,6 +155,7 @@ def main() -> None:
     y = raw["label"].astype(int).to_numpy()
     accounts = raw["account_id"].to_numpy()
     X = raw.drop(columns=["label"])  # the model must never see the label
+    X = H.add_history_columns(X)     # dev_* columns: each session against the earlier sessions of its account (no labels used)
     splits = list(StratifiedGroupKFold(N_SPLITS, shuffle=True, random_state=SEED).split(X, y, accounts))
 
     print(f"{len(X)} sessions, {y.sum()} positives, {len(np.unique(accounts))} accounts; "
@@ -192,6 +195,7 @@ def main() -> None:
                       "pandas": pd.__version__, "joblib": joblib.__version__},
         "feature_groups": list(FEATURE_GROUPS),
         "features": F.feature_columns(FEATURE_GROUPS),
+        "history_features": list(F.HISTORY_FEATURES),  # the scorer keeps a running mean of these per account (src/history.py)
         "class_weight": CLASS_WEIGHT,
         "threshold": m["threshold"],
         "target_precision": TARGET_PRECISION,
