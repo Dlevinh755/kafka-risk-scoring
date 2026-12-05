@@ -1,0 +1,72 @@
+# The whole pipeline:  kafka  ->  (init-topics creates the topic)  ->  producer replays the file  ->  scorer writes ./output
+# Single-node Kafka (KRaft, no ZooKeeper). Containers reach it at kafka:19092; the host at localhost:${KAFKA_HOST_PORT}.
+
+x-app: &app
+  build: .
+  image: stream-scoring:latest
+  # Run as the host user so the files written to ./output belong to whoever ran `make run` (make exports LOCAL_UID/GID).
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  depends_on:
+    init-topics:
+      condition: service_completed_successfully
+  environment:
+    KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    RAW_TOPIC: ${RAW_TOPIC:-sessions.raw}
+    LOG_FORMAT: ${LOG_FORMAT:-console}
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    ports:
+      - "${KAFKA_HOST_PORT:-9092}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG4J_ROOT_LOGLEVEL: WARN
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      start_period: 10s
+
+  # Creates the topic with a fixed number of partitions, then exits.
+  init-topics:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    command: >
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists
+      --topic ${RAW_TOPIC:-sessions.raw} --partitions 3 --replication-factor 1
+
+  # Replays data/stream_sessions.csv into the topic, then exits.
+  producer:
+    <<: *app
+    command: ["python", "-m", "src.producer"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      RAW_TOPIC: ${RAW_TOPIC:-sessions.raw}
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      REPLAY_RATE: ${REPLAY_RATE:-50}
+    restart: "no"
+
+  # Scores every message and writes ./output/scored.jsonl and ./output/dead_letter.jsonl. Keeps running until stopped.
+  scorer:
+    <<: *app
+    command: ["python", "-m", "src.scorer"]
+    volumes:
+      - ./output:/app/output
+    stop_grace_period: 20s
+    restart: "no"
