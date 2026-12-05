@@ -2,8 +2,11 @@ import csv
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 
+from src import features as F
+from src import history as H
 from src import summary
 from src.output import DEAD_LETTER, SCORED, OutputWriter, read_jsonl
 from src.run_local import run
@@ -19,8 +22,9 @@ BAD_STREAM_ROWS = {
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def scorer():
+    """A new scorer for every test: it keeps a per-account history, so tests must not share one."""
     return Scorer.load(Settings())
 
 
@@ -58,11 +62,11 @@ def test_a_good_record_is_scored_ok(scorer, good_message):
     assert 0 <= out.row["risk_score"] <= 1 and out.row["model_version"] == scorer.model_version
     assert out.row["is_flagged"] == (out.row["risk_score"] >= scorer.threshold)
     assert set(out.row) == {"session_id", "risk_score", "is_flagged", "status", "degraded_reasons",
-                            "model_version", "scored_at", "latency_ms"}
+                            "model_version", "scored_at", "latency_ms", "account_id", "n_past", "observed"}
+    assert set(out.row["observed"]) == set(F.HISTORY_FEATURES)
 
 
 def test_the_score_equals_the_model_output(scorer, raw_stream, good_message):
-    import pandas as pd
     direct = scorer.model.predict_proba(pd.DataFrame([json.loads(good_message)]))[0, 1]
     assert scorer.handle(good_message).row["risk_score"] == pytest.approx(direct, abs=1e-6)
 
@@ -136,12 +140,14 @@ def test_a_batch_gives_the_same_outcomes_as_scoring_one_by_one_and_keeps_the_ord
     payloads[3:3] = [bytes([0xFF]) + b" not json", b'{"account_id": "no session id"}']  # broken records mid-batch
 
     batch = scorer.handle_many(payloads)
-    single = [scorer.handle(p) for p in payloads]
+    one_by_one = Scorer.load(Settings())  # its own history, so the comparison is fair
+    single = [one_by_one.handle(p) for p in payloads]
 
     assert len(batch) == len(payloads)
     for b, s in zip(batch, single):
         assert (b.kind, b.session_id) == (s.kind, s.session_id)
         if b.kind == "scored":
+            assert b.row["n_past"] == s.row["n_past"] and b.row["observed"] == s.row["observed"]
             assert b.row["status"] == s.row["status"] and b.row["degraded_reasons"] == s.row["degraded_reasons"]
             assert b.row["risk_score"] == pytest.approx(s.row["risk_score"], abs=1e-5)
         else:
@@ -167,6 +173,136 @@ def test_a_record_that_breaks_the_model_call_costs_only_that_record():
     assert [o.kind for o in outcomes] == ["scored", "dead_letter", "scored"]
     assert outcomes[1].session_id == "b" and "cannot score this one" in outcomes[1].row["reasons"][0]
     assert outcomes[0].row["risk_score"] == outcomes[2].row["risk_score"] == 0.2
+
+
+# ---------------------------------------------------------------- the per-account history
+
+
+def account_messages(raw_stream, n=30):
+    """The first n sessions of the account with most sessions, in stream order (which is time order)."""
+    d = raw_stream[~raw_stream.session_id.isin(BAD_STREAM_ROWS) & (raw_stream.event_ts != "")]
+    rows = d[d.account_id == d.account_id.value_counts().index[0]].head(n)
+    return [json.dumps(r).encode() for r in rows.to_dict("records")]
+
+
+def test_each_record_is_compared_with_the_earlier_sessions_of_its_account(scorer, raw_stream):
+    msgs = account_messages(raw_stream)
+    outcomes = [scorer.handle(m) for m in msgs]
+    assert [o.row["n_past"] for o in outcomes] == list(range(len(msgs)))
+    assert {o.row["account_id"] for o in outcomes} == {json.loads(msgs[0])["account_id"]}
+    assert scorer.history.n_past(json.loads(msgs[0])["account_id"]) == len(msgs)
+
+
+def test_the_score_is_what_the_model_gives_for_the_features_plus_the_deviations(scorer, raw_stream):
+    msgs = account_messages(raw_stream, 12)
+    got = [scorer.handle(m).row["risk_score"] for m in msgs]
+    reference, expected = H.AccountHistory(), []                       # the same thing written out by hand
+    for m in msgs:
+        rec = json.loads(m)
+        deviations, _ = reference.observe(rec["account_id"], H.history_values(F.featurize_row(rec)))
+        expected.append(scorer.model.predict_proba(pd.DataFrame([{**rec, **deviations}]))[0, 1])
+    assert got == pytest.approx(expected, abs=1e-5)
+
+
+def test_history_changes_the_score(raw_stream):
+    msgs = account_messages(raw_stream)
+    alone = Scorer.load(Settings()).handle(msgs[-1]).row["risk_score"]
+    warmed = Scorer.load(Settings())
+    for m in msgs[:-1]:
+        warmed.handle(m)
+    assert warmed.handle(msgs[-1]).row["risk_score"] != pytest.approx(alone, abs=1e-6)
+
+
+def test_a_record_without_an_account_has_no_history(scorer):
+    first = scorer.handle(b'{"session_id": "s1", "handshake_ms": "50"}')
+    second = scorer.handle(b'{"session_id": "s2", "handshake_ms": "70"}')
+    assert first.row["account_id"] is None and (first.row["n_past"], second.row["n_past"]) == (0, 0)
+    assert len(scorer.history) == 0
+
+
+def test_dead_letters_leave_no_trace_in_the_history(scorer):
+    out = scorer.handle(b'{"session_id": "x", "account_id": "a1", "handshake_ms": [1, 2]}')
+    assert out.kind == "dead_letter" and len(scorer.history) == 0
+
+
+def test_a_redelivered_session_is_skipped_and_not_counted_twice(scorer, raw_stream):
+    msgs = account_messages(raw_stream, 3)
+    first = scorer.handle(msgs[0])
+    again = scorer.handle(msgs[0], skip={first.session_id})
+    assert again.kind == "duplicate" and again.session_id == first.session_id
+    assert scorer.handle(msgs[1]).row["n_past"] == 1                     # the redelivery did not count as a second session
+
+
+def test_a_session_repeated_inside_one_batch_is_counted_once(scorer, raw_stream):
+    msgs = account_messages(raw_stream, 3)
+    out = scorer.handle_many([msgs[0], msgs[0], msgs[1]])
+    assert [o.kind for o in out] == ["scored", "duplicate", "scored"] and out[2].row["n_past"] == 1
+
+
+def test_a_batch_that_fails_leaves_nothing_half_counted():
+    scorer = Scorer(PickyModel(), "t", 0.5)
+    out = scorer.handle_many([b'{"session_id": "a", "account_id": "A"}',
+                              b'{"session_id": "b", "account_id": "A", "handshake_ms": "poison"}',
+                              b'{"session_id": "c", "account_id": "A"}'])
+    assert [o.kind for o in out] == ["scored", "dead_letter", "scored"]
+    assert (out[0].row["n_past"], out[2].row["n_past"]) == (0, 1)       # the poisoned record was never counted
+    assert scorer.history.n_past("A") == 2
+
+
+def test_scored_rows_are_valid_json_even_for_degraded_records(scorer, raw_stream):
+    out = scorer.handle(message_for(raw_stream, "h_002317"))            # handshake_ms is "N/A": its observed value is missing
+    assert out.row["status"] == "degraded" and out.row["observed"]["log_handshake_ms"] is None
+    json.dumps(out.row, allow_nan=False)                                 # would raise on NaN
+
+
+def test_a_restart_gives_the_same_scores_as_an_uninterrupted_run(tmp_path, raw_stream):
+    """Crash after 12 sessions, restart (history rebuilt from the output file), the last 5 are redelivered: same result."""
+    msgs = account_messages(raw_stream, 30)
+
+    def run_all(directory, scorer, batch):
+        with OutputWriter(directory) as out:
+            for o in scorer.handle_many(batch, skip=out.seen):
+                out.write(o)
+
+    run_all(tmp_path / "straight", Scorer.load(Settings()), msgs)
+
+    run_all(tmp_path / "crashed", Scorer.load(Settings()), msgs[:12])
+    restarted = Scorer.load(Settings())
+    assert restarted.restore_history(read_jsonl(tmp_path / "crashed" / SCORED)) == 12
+    run_all(tmp_path / "crashed", restarted, msgs[7:])                   # sessions 7 to 11 arrive a second time
+
+    a = list(read_jsonl(tmp_path / "straight" / SCORED))
+    b = list(read_jsonl(tmp_path / "crashed" / SCORED))
+    assert [r["session_id"] for r in a] == [r["session_id"] for r in b] and len(b) == 30
+    assert [r["n_past"] for r in b] == list(range(30))
+    assert [r["risk_score"] for r in b] == pytest.approx([r["risk_score"] for r in a], abs=1e-9)
+
+
+def test_serving_gives_the_same_scores_as_the_training_path_on_the_real_stream(scorer, raw_stream):
+    """Streaming the file through the scorer in batches equals one pass of add_history_columns followed by the model."""
+    stream = raw_stream[raw_stream.event_ts != ""].reset_index(drop=True)  # a record without a timestamp has no place in a time-ordered pass
+    payloads = [json.dumps(r).encode() for r in stream.to_dict("records")]
+    served = {}
+    for start in range(0, len(payloads), 50):
+        for o in scorer.handle_many(payloads[start:start + 50]):
+            served[o.session_id] = o.row["risk_score"]
+    offline = scorer.model.predict_proba(H.add_history_columns(stream))[:, 1]
+    assert len(served) == len(stream)
+    assert [served[sid] for sid in stream.session_id] == pytest.approx(list(offline), abs=1e-5)
+
+
+def test_restoring_from_rows_without_history_data_counts_nothing(scorer):
+    assert scorer.restore_history([{"session_id": "a", "risk_score": 0.1}, {"session_id": "b", "account_id": "A"}]) == 0
+    assert len(scorer.history) == 0
+
+
+def test_a_model_trained_with_other_history_features_is_refused(tmp_path):
+    meta = json.loads(Settings().model_meta_path.read_text(encoding="utf-8"))
+    meta["history_features"] = ["something_else"]
+    path = tmp_path / "meta.json"
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ModelLoadError, match="history features"):
+        Scorer.load(Settings(model_meta_path=path))
 
 
 # ---------------------------------------------------------------- loading the model
@@ -235,6 +371,12 @@ def test_a_half_written_last_line_does_not_corrupt_the_next_record(tmp_path):
     with OutputWriter(tmp_path) as out:
         out.write(scored("b"))
     assert [r["session_id"] for r in read_jsonl(tmp_path / SCORED)] == ["a", "b"]
+
+
+def test_a_duplicate_outcome_is_never_written(tmp_path):
+    with OutputWriter(tmp_path, clean=True) as out:
+        assert out.write(Outcome("duplicate", {"session_id": "a"})) is False
+    assert not list(read_jsonl(tmp_path / SCORED)) and not list(read_jsonl(tmp_path / DEAD_LETTER))
 
 
 def test_dead_letters_are_written_to_their_own_file(tmp_path):

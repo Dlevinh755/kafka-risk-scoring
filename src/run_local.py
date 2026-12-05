@@ -30,7 +30,7 @@ def run(settings: Settings, scorer: Scorer) -> dict:
     processed = 0
     with OutputWriter(settings.output_dir, clean=True) as out:
         for batch in batched(read_rows(settings.stream_csv), settings.batch_size):
-            for outcome in scorer.handle_many([encode(row) for row in batch]):
+            for outcome in scorer.handle_many([encode(row) for row in batch], skip=out.seen):
                 if not out.write(outcome):
                     counts["duplicate"] += 1
                 elif outcome.kind == "dead_letter":

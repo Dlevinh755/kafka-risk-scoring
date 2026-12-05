@@ -5,8 +5,9 @@
 Behaviour:
   - the model is loaded first; if it cannot be, the process stops with a clear message (before touching Kafka)
   - messages are taken in small batches and scored with one model call; each result is written and flushed, and only
-    then is the offset committed (at-least-once: a restart re-reads at most the last few messages and the writer
-    skips sessions already written)
+    then is the offset committed (at-least-once: a restart re-reads at most the last few messages, and sessions already
+    written are skipped before they can count twice in the per-account history)
+  - the per-account history is in memory; at start-up it is rebuilt from scored.jsonl
   - a bad record never stops the loop; a broker that is down or slow only produces warnings while the client reconnects
   - when the end-of-stream marker has arrived on every assigned partition, a summary is printed and the scorer
     keeps running (it is a service); Ctrl+C or SIGTERM finishes the current message, commits and exits cleanly
@@ -22,7 +23,7 @@ from confluent_kafka import Consumer, KafkaException
 
 from src import summary
 from src.log import configure_logging, get_logger
-from src.output import OutputWriter
+from src.output import OutputWriter, read_jsonl
 from src.producer import END_OF_STREAM, MARKER_HEADER
 from src.scoring import ModelLoadError, Scorer
 from src.settings import Settings
@@ -83,6 +84,11 @@ def consume(settings: Settings, scorer: Scorer, should_stop=lambda: False, exit_
 
     try:
         with OutputWriter(settings.output_dir) as out:
+            # The per-account history lives in memory. After a restart it is rebuilt from what was already written, so the
+            # first record after the restart is compared with the same past as in an uninterrupted run.
+            restored = scorer.restore_history(read_jsonl(out.scored_path))
+            if restored:
+                log.info("history_restored", sessions=restored, accounts=len(scorer.history))
             while not should_stop():
                 # Take whatever has arrived (up to batch_size, waiting at most 0.2 s) and score it with one model call.
                 messages = consumer.consume(settings.batch_size, 0.2)
@@ -101,7 +107,7 @@ def consume(settings: Settings, scorer: Scorer, should_stop=lambda: False, exit_
                     else:
                         payloads.append(message.value() or b"")
 
-                for outcome in scorer.handle_many(payloads):
+                for outcome in scorer.handle_many(payloads, skip=out.seen):  # a redelivered session is skipped before it can touch the history
                     if not out.write(outcome):
                         counts["duplicate"] += 1
                     elif outcome.kind == "dead_letter":

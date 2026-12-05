@@ -50,6 +50,8 @@ class OutputWriter:
 
     def write(self, outcome: Outcome) -> bool:
         """Append the outcome. Returns False when it was a duplicate and was skipped."""
+        if outcome.kind == "duplicate":
+            return False
         if outcome.kind == "scored":
             sid = outcome.row["session_id"]
             if sid in self.seen:
