@@ -28,4 +28,4 @@ class Settings(BaseSettings):
     kafka_bootstrap_servers: str = "localhost:9092"
     raw_topic: str = "sessions.raw"
     consumer_group: str = "scorers"
-    replay_rate: float = 50.0  # records per second the producer sends; 0 means as fast as possible
+    replay_rate: float = 200.0  # records per second the producer sends; 0 means as fast as possible

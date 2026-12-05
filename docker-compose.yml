@@ -61,7 +61,7 @@ services:
     command: ["python", "-m", "src.producer"]
     environment:
       <<: *app-env
-      REPLAY_RATE: ${REPLAY_RATE:-50}
+      REPLAY_RATE: ${REPLAY_RATE:-200}
     restart: "no"
 
   # Scores every message and writes ./output/scored.jsonl and ./output/dead_letter.jsonl. Keeps running until stopped.
