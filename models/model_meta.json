@@ -1,6 +1,6 @@
 {
   "model_version": "0.1.0",
-  "trained_at": "2026-12-05T11:18:08+00:00",
+  "trained_at": "2026-12-05T13:01:06+00:00",
   "python": "3.12.0",
   "libraries": {
     "scikit-learn": "1.9.1",
@@ -75,6 +75,22 @@
       0.925,
       0.9148,
       0.9317
-    ]
+    ],
+    "by_account_group": {
+      "inside_suspicious_accounts": {
+        "sessions": 654,
+        "positives": 583,
+        "positive_rate": 0.8914,
+        "roc_auc": 0.9348,
+        "pr_auc": 0.9913
+      },
+      "outside_suspicious_accounts": {
+        "sessions": 14714,
+        "positives": 63,
+        "positive_rate": 0.0043,
+        "roc_auc": 0.8855,
+        "pr_auc": 0.0942
+      }
+    }
   }
 }

@@ -136,6 +136,11 @@ def show_experiments(results: dict) -> None:
         print(pd.DataFrame(block).T[cols].round(3).to_string())
 
 
+def write_json(path: Path, data) -> None:
+    """Always LF line endings, so the committed files do not change with the operating system."""
+    path.write_bytes((json.dumps(data, indent=2, default=float) + "\n").encode("utf-8"))
+
+
 # --- main ---------------------------------------------------------------------------------------------------
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -159,6 +164,19 @@ def main() -> None:
           f"(95% {ci['recall_at_precision'][0]:.3f} to {ci['recall_at_precision'][1]:.3f}), flag threshold {m['threshold']:.3f}")
     print(f"  PR-AUC per fold: {', '.join(f'{v:.3f}' for v in per_fold)}")
 
+    # Nearly all positives sit in a few accounts (those with more than half of their sessions labelled 1). Report the
+    # held-out score for them and for everyone else separately; this is only a way of looking at the results.
+    account_rate = pd.Series(y).groupby(accounts).transform("mean").to_numpy()
+    by_group = {}
+    for name, mask in [("inside_suspicious_accounts", account_rate > 0.5), ("outside_suspicious_accounts", account_rate <= 0.5)]:
+        by_group[name] = {"sessions": int(mask.sum()), "positives": int(y[mask].sum()),
+                          "positive_rate": round(float(y[mask].mean()), 4),
+                          "roc_auc": round(float(roc_auc_score(y[mask], oof[mask])), 4),
+                          "pr_auc": round(float(average_precision_score(y[mask], oof[mask])), 4)}
+        g = by_group[name]
+        print(f"  {name.replace('_', ' ')}: {g['sessions']} sessions, {g['positives']} positives, "
+              f"ROC-AUC {g['roc_auc']:.3f}, PR-AUC {g['pr_auc']:.3f} (chance {g['positive_rate']:.4f})")
+
     print("Fitting on all training data")
     model = make_logistic().fit(X, y)
 
@@ -181,16 +199,17 @@ def main() -> None:
             "metrics": {k: round(v, 4) for k, v in m.items()},
             "confidence_95_account_bootstrap": {k: [round(x, 4) for x in v] for k, v in ci.items()},
             "pr_auc_per_fold": [round(v, 4) for v in per_fold],
+            "by_account_group": by_group,
         },
     }
-    (MODELS_DIR / "model_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    write_json(MODELS_DIR / "model_meta.json", meta)
     print(f"Wrote {MODELS_DIR.name}/model.joblib and {MODELS_DIR.name}/model_meta.json")
 
     if args.experiments:
         print("Running experiments")
         results = run_experiments(X, y, splits)
         show_experiments(results)
-        (MODELS_DIR / "experiments.json").write_text(json.dumps(results, indent=2, default=float) + "\n", encoding="utf-8")
+        write_json(MODELS_DIR / "experiments.json", results)
         print(f"\nWrote {MODELS_DIR.name}/experiments.json")
 
 
