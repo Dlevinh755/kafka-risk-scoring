@@ -40,6 +40,10 @@ PERMISSION_VOCAB = ["accounts", "camera", "contacts", "loc.coarse", "loc.fine",
 EXTRA_LOG_COLS = ["scan_duration_ms", "step_ratio"]
 EXTRA_PLAIN_COLS = ["ram_used_ratio", "battery_level"]
 
+# Per-account history (see history.py): for each of these features, the model can see how far this session is from the
+# mean of the account's earlier sessions. The values `dev_<feature>` are added to the record by the history step, not parsed here.
+HISTORY_FEATURES = ["sensor_consistency", "log_handshake_ms", "retry_count", "n_sensors", "mean_var", "min_var", "n_perms"]
+
 # --- feature groups (so an ablation can switch a group on or off) ---------------------------------
 GROUPS: dict[str, list[str]] = {
     "numeric": [f"log_{c}" for c in LOG_COLS] + PLAIN_NUM_COLS,
@@ -48,6 +52,7 @@ GROUPS: dict[str, list[str]] = {
     "perms_count": ["n_perms"],
     "perms_flags": [f"perm_{p}" for p in PERMISSION_VOCAB],
     "time": ["hour_sin", "hour_cos", "is_weekend"],
+    "history": [f"dev_{c}" for c in HISTORY_FEATURES],
     "ua_version": ["ua_major"],
     "categorical": CAT_COLS,
 }
@@ -170,6 +175,9 @@ def featurize_row(rec: Mapping[str, Any]) -> dict[str, Any]:
         hour = ts.hour + ts.minute / 60
         f["hour_sin"], f["hour_cos"] = math.sin(2 * math.pi * hour / 24), math.cos(2 * math.pi * hour / 24)
         f["is_weekend"] = float(ts.weekday() >= 5)
+
+    for c in HISTORY_FEATURES:  # filled in by the history step; NaN when the record has no history (first session, no account)
+        f[f"dev_{c}"] = to_float(rec.get(f"dev_{c}"))
 
     ua = parse_ua(rec.get("client_ua"))
     f["ua_major"] = f"v{ua['ua_major']}" if ua else NAN

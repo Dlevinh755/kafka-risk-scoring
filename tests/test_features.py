@@ -83,7 +83,8 @@ def test_a_good_record_has_no_issues_and_no_missing_features():
     rec = good_record()
     assert F.find_issues(rec) == []
     f = F.featurize_row(rec)
-    assert not [k for k, v in f.items() if isinstance(v, float) and math.isnan(v)]
+    # the dev_* history columns are filled in by the history step (history.py), so a record on its own has none
+    assert not [k for k, v in f.items() if isinstance(v, float) and math.isnan(v) and not k.startswith("dev_")]
     assert f["n_sensors"] == 2 and f["n_perms"] == 3 and f["connection_type"] == "wifi"
 
 
