@@ -3,7 +3,7 @@
 A model that flags suspicious app sessions, served as a stream: sessions are replayed into Kafka one by one, scored as they arrive, and written to a file you can open. A broken record never stops the pipeline.
 
 - **One command** (needs Docker and `make`): `make run`
-- Scores 4,430 stream sessions in about 90 seconds and checks that every one of them got exactly one result.
+- Scores 4,430 stream sessions in about 25 seconds and checks that every one of them got exactly one result.
 - Model: a logistic regression on engineered features, evaluated by holding out whole accounts.
 
 Contents: [How to run it](#how-to-run-it) · [The model](#the-model) · [The pipeline](#the-pipeline) · [Assumptions](#assumptions) · [Repository layout](#repository-layout)
@@ -29,15 +29,15 @@ make run
 
 That is all. `make run` checks Docker, removes any previous run (containers, Kafka data, `output/*.jsonl`), builds one image, starts Kafka, creates the topic, replays `data/stream_sessions.csv` and scores it. Logs stay on the screen; **Ctrl+C stops everything**.
 
-The first run also pulls two images and builds the application image. On a clean Ubuntu server with nothing cached it took **3 minutes 46 seconds** from `make run` to the summary (2 minutes 17 seconds to pull, build and start Kafka, then the 88-second replay). Later runs reuse the images.
+The first run also pulls two images and builds the application image. On a clean Ubuntu server with nothing cached it took **3 minutes 46 seconds** from `make run` to the summary when the replay ran at 50 records per second: 2 minutes 17 seconds to pull, build and start Kafka, plus the 88-second replay. At the default of 200 per second the replay takes 22 seconds, so expect about 2 minutes 40 seconds. Later runs reuse the images and take about a minute.
 
 ### What you should see
 
 1. Kafka becomes healthy (about 20 seconds) and the topic `sessions.raw` is created with 3 partitions.
-2. The producer announces the replay: `replay_start ... rate=50/s records=4430 eta=89s`.
+2. The producer announces the replay: `replay_start ... rate=200/s records=4430 eta=22s`.
 3. The scorer prints a progress line every 2 seconds, and one warning line per degraded record (8 in total, at random moments):
    `degraded  reasons=['sensor_payload: invalid JSON']  session_id=h_003290`
-4. After about 90 seconds all partitions report the end of the stream and the scorer prints this summary (latency and throughput depend on your machine; the rest should match):
+4. About 25 seconds later all partitions report the end of the stream and the scorer prints this summary (latency and throughput depend on your machine; the rest should match). The scorer starts a few seconds after the producer, so the progress lines show `lag` jumping to a few hundred messages and draining within seconds:
 
 ```
   stream records            4430
@@ -45,8 +45,8 @@ The first run also pulls two images and builds the application image. On a clean
   scored, degraded          8
   dead letter               0
   flagged (is_flagged)      251
-  latency per record        p50 18.7 ms, p95 45.6 ms
-  throughput                53 records/s
+  latency per record        p50 61.3 ms, p95 97.8 ms
+  throughput                290 records/s
   completeness check        PASS (every stream session_id has exactly one result)
 ```
 
@@ -86,11 +86,11 @@ The 8 degraded records are the malformed rows in the stream file, two of each ki
 
 ### Configuration
 
-Everything is read from environment variables, or from a `.env` file next to the Makefile (copy `.env.example`); every one is optional. For example `REPLAY_RATE=5 make run`. The file-location variables (the last row) only matter for `make run-local`; inside Docker the files are in fixed places.
+Everything is read from environment variables, or from a `.env` file next to the Makefile (copy `.env.example`); every one is optional. For example `REPLAY_RATE=20 make run`. The file-location variables (the last row) only matter for `make run-local`; inside Docker the files are in fixed places.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `REPLAY_RATE` | `50` | Records per second the producer sends; `0` = as fast as possible. `REPLAY_RATE=5 make run` to watch slowly |
+| `REPLAY_RATE` | `200` | Records per second the producer sends; `0` = as fast as possible. `REPLAY_RATE=20 make run` to watch it more slowly (about 3.5 minutes) |
 | `BATCH_SIZE` | `50` | Most records scored in one model call |
 | `RISK_THRESHOLD` | from `models/model_meta.json` | Scores at or above this are flagged |
 | `LOG_FORMAT` | `console` | `json` for one JSON object per log line |
@@ -128,7 +128,7 @@ docker compose run --rm --no-deps -e MODEL_PATH=/app/models/missing.joblib score
 
 | Environment | What was run | Result |
 |---|---|---|
-| Windows 11, Docker Desktop (Docker 29.3.1, Compose 5.1.1), Git Bash, GNU Make 4.4.1 | `make run`, `make summary`, `make inject-bad`, stop, kill and restart of the scorer, a wrong model path, 109 tests | Everything above behaves as described. `make run` takes about 110 seconds from the command to the summary once the images exist |
+| Windows 11, Docker Desktop (Docker 29.3.1, Compose 5.1.1), Git Bash, GNU Make 4.4.1 | `make run`, `make summary`, `make inject-bad`, stop, kill and restart of the scorer, a wrong model path, 109 tests | Everything above behaves as described. `make run` takes about 65 seconds from the command to the summary once the images exist |
 | Ubuntu 22.04.5 LTS server, x86_64, 4 CPUs and 7.7 GB RAM, Docker 29.3.0, Compose 5.1.1, GNU Make 4.3, a fresh clone of this repository from GitHub, no images cached, a user in the `docker` group | `make run`, `make summary`, `make inject-bad`, kill, stop and restart of the scorer, a missing model, Ctrl+C | Everything above behaves as described, with the same counts. First run **3 min 46 s** to the summary. Files in `output/` belong to the user who ran `make`. `make run-local` is refused there with a clear message, because the default `python3` is 3.10 and `python3.12-venv` is not installed |
 | Linux (`python:3.12-slim` container: kernel 5.15, Python 3.12.16, GNU Make 4.4.1), without Docker inside | Pinned dependencies installed from scratch, `make test`, `make run-local` | 108 tests pass (the Kafka test skips itself), the model trained on Windows loads, and `make run-local` gives the same counts as above |
 
@@ -228,7 +228,7 @@ Four compose services: `kafka`, `init-topics` (creates the topic, then exits), `
 - **Producer keeps raw text and does no validation**, so malformed records reach the scorer exactly as they were sent; the producer is only a faithful replayer.
 - **Messages are keyed by `account_id`:** an account's sessions stay in one partition, in order, which is what per-account features would need.
 - **Replay at a fixed rate**, not at the original timestamps: the file spans 60 days.
-- **Scoring in small batches** (up to 50 messages or 0.2 seconds): the cost is mostly fixed per model call. Batching raised throughput about 20 times (from about 66 to about 1,350 records per second through Kafka on my laptop, against 50 per second replayed by default).
+- **Scoring in small batches** (up to 50 messages or 0.2 seconds): the cost is mostly fixed per model call. Batching raised throughput about 20 times (from about 66 to about 1,350 records per second through Kafka on my laptop; the default replay is 200 per second).
 - **Traded away:** exactly-once delivery, a stored output (a file, not a database or a topic), and more than one scorer writing at once.
 
 **At 100 times the volume** I would: raise the partition count and run several scorers in the same consumer group; write results to a `sessions.scored` topic and let a sink load a database or warehouse instead of one file; make the dead-letter queue a topic with a replay tool; add a schema registry; keep per-account features in Flink (or Kafka Streams) state; and move scoring behind a model server if the model got heavier.
@@ -244,7 +244,7 @@ Four compose services: `kafka`, `init-topics` (creates the topic, then exits), `
 | **A malformed record that still has a `session_id`** (a truncated JSON payload, a missing timestamp, text where a number belongs) | Still scored: the unreadable field becomes missing (never zero) and is replaced by the training median. The line is marked `status: degraded` with the reason. This matters: dropping such records would let anyone evade scoring by sending broken data |
 | **A record that cannot be identified or scored** (not JSON, no `session_id`, a list where a single value belongs, an error inside scoring) | Written to `dead_letter.jsonl` with the reasons and the raw message; the loop goes on. If a whole batch makes the model fail, the records are retried one by one so only the guilty one is lost |
 | **The model cannot be loaded** (file missing or corrupt, or built with other Python or library versions) | The scorer stops at start-up with exit code 2 and a message that says which. It never outputs default scores |
-| **The consumer falls behind** | Messages wait in Kafka (nothing is lost) and the progress line shows `lag`. Batching gives about 20 times headroom over the default replay rate. To scale, add scorers to the group (up to 3, one per partition), each writing its own output file, or move the output to a topic |
+| **The consumer falls behind** | Messages wait in Kafka (nothing is lost) and the progress line shows `lag`. At the default replay rate it keeps up (after a start-up burst the lag stays around ten messages); `REPLAY_RATE=0` shows it filling and draining. To scale, add scorers to the group (up to 3, one per partition), each writing its own output file, or move the output to a topic |
 | **The scorer is killed or crashes** | Offsets are committed only after the output line is flushed (at-least-once). On restart it re-reads at most the last uncommitted messages, and sessions already written are skipped, so there are no duplicates. Kafka notices a dead consumer within 10 seconds (`session.timeout.ms`; the default of 45 seconds felt too slow) |
 | **A clean stop** (Ctrl+C, `docker stop`) | The scorer finishes the message in hand, commits, leaves the group and exits with code 0 |
 | **The broker is down or slow** | The client reconnects by itself; the scorer logs a warning at most every 10 seconds and keeps running |
@@ -266,7 +266,7 @@ Four compose services: `kafka`, `init-topics` (creates the topic, then exits), `
 - A record is "malformed" if a field the model uses is missing or unreadable. It is scored if it still has a `session_id`, and dead-lettered otherwise.
 - Features use one session at a time; stream accounts are new, so there is no history to use.
 - Stream labels are never used; the file only drives the replay and the completeness check.
-- The replay rate is fixed (default 50 per second) rather than following the 60 days of timestamps.
+- The replay rate is fixed (default 200 per second) rather than following the 60 days of timestamps.
 - One scorer writes `output/`. Running several needs one output file each.
 - Docker is the main way to run it, with `make run-local` as the fallback when Docker is not available.
 
