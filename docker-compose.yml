@@ -9,10 +9,14 @@ x-app: &app
   depends_on:
     init-topics:
       condition: service_completed_successfully
-  environment:
+  environment: &app-env
     KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     RAW_TOPIC: ${RAW_TOPIC:-sessions.raw}
+    CONSUMER_GROUP: ${CONSUMER_GROUP:-scorers}
     LOG_FORMAT: ${LOG_FORMAT:-console}
+    PROGRESS_INTERVAL_S: ${PROGRESS_INTERVAL_S:-2}
+    BATCH_SIZE: ${BATCH_SIZE:-50}
+    RISK_THRESHOLD: ${RISK_THRESHOLD:-}   # empty means: use the threshold stored with the model
 
 services:
   kafka:
@@ -56,9 +60,7 @@ services:
     <<: *app
     command: ["python", "-m", "src.producer"]
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      RAW_TOPIC: ${RAW_TOPIC:-sessions.raw}
-      LOG_FORMAT: ${LOG_FORMAT:-console}
+      <<: *app-env
       REPLAY_RATE: ${REPLAY_RATE:-50}
     restart: "no"
 
