@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent  # project root, so defaults work 
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", protected_namespaces=())
+    model_config = SettingsConfigDict(env_file=".env", env_ignore_empty=True, extra="ignore", protected_namespaces=())
 
     model_path: Path = ROOT / "models" / "model.joblib"
     model_meta_path: Path = ROOT / "models" / "model_meta.json"
