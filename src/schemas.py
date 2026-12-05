@@ -27,14 +27,7 @@ class RawSession(BaseModel):
     retry_count: Scalar = None
     sensor_consistency: Scalar = None
     session_duration_s: Scalar = None
-    scan_duration_ms: Scalar = None
     visible_network_count: Scalar = None
-    battery_level: Scalar = None
-    ram_used_ratio: Scalar = None
-    step_ratio: Scalar = None
-    connection_type: Scalar = None
-    os_family: Scalar = None
-    app_build_channel: Scalar = None
 
 
 def describe_errors(error: ValidationError) -> list[str]:

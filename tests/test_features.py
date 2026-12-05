@@ -109,13 +109,17 @@ def test_each_known_kind_of_bad_value_becomes_nan_and_a_reason():
 
 
 def test_empty_optional_columns_are_normal_but_text_in_them_is_not():
-    assert F.find_issues(good_record(sensor_consistency="", battery_level="")) == []
-    assert F.find_issues(good_record(battery_level="low")) == ["battery_level: not a number"]
+    assert F.find_issues(good_record(sensor_consistency="")) == []
+    assert F.find_issues(good_record(visible_network_count="low")) == ["visible_network_count: not a number"]
+
+
+def test_columns_the_model_does_not_use_never_make_a_record_degraded():
+    assert F.find_issues(good_record(battery_level="low", step_ratio="-", connection_type="", os_family="")) == []
 
 
 def test_a_record_with_missing_keys_does_not_raise():
     f = F.featurize_row({})
-    assert set(F.feature_columns(("numeric", "payload", "perms_count", "perms_flags", "time", "ua_version", "categorical"))) <= set(f)
+    assert set(F.feature_columns(("numeric", "numeric_extra", "payload", "perms_count", "perms_flags", "time", "ua_version", "categorical"))) <= set(f)
     assert len(F.find_issues({})) > 5
 
 
@@ -136,8 +140,11 @@ def test_groups_select_columns():
 def test_builder_on_real_training_data(raw_train):
     out = F.FeatureBuilder().transform(raw_train)
     assert list(out.columns) == F.feature_columns() and len(out) == len(raw_train)
-    # Only the two optional columns are ever missing in the training data.
-    assert set(out.columns[out.isna().any()]) == {"sensor_consistency", "battery_level"}
+    # Only the one optional column is ever missing in the training data.
+    assert set(out.columns[out.isna().any()]) == {"sensor_consistency"}
+    # The columns of the first 19-feature set can still be rebuilt for ablations (battery_level is missing there too).
+    original = F.FeatureBuilder(F.ORIGINAL_GROUPS).transform(raw_train)
+    assert original.shape[1] == 19 and set(original.columns[original.isna().any()]) == {"sensor_consistency", "battery_level"}
 
 
 def test_a_record_gives_the_same_features_alone_or_inside_a_batch(raw_train):

@@ -1,6 +1,6 @@
 {
-  "model_version": "0.1.0",
-  "trained_at": "2026-12-05T13:01:06+00:00",
+  "model_version": "0.2.0",
+  "trained_at": "2026-12-05T17:11:55+00:00",
   "python": "3.12.0",
   "libraries": {
     "scikit-learn": "1.9.1",
@@ -12,32 +12,24 @@
     "numeric",
     "payload",
     "perms_count",
-    "time",
-    "categorical"
+    "time"
   ],
   "features": [
     "log_handshake_ms",
     "log_session_duration_s",
-    "log_scan_duration_ms",
-    "log_step_ratio",
     "retry_count",
     "sensor_consistency",
     "visible_network_count",
-    "ram_used_ratio",
-    "battery_level",
     "n_sensors",
     "mean_var",
     "min_var",
     "n_perms",
     "hour_sin",
     "hour_cos",
-    "is_weekend",
-    "connection_type",
-    "os_family",
-    "app_build_channel"
+    "is_weekend"
   ],
   "class_weight": null,
-  "threshold": 0.26515618220156517,
+  "threshold": 0.2629751801845722,
   "target_precision": 0.8,
   "training": {
     "rows": 15368,
@@ -47,49 +39,49 @@
   "cross_validation": {
     "scheme": "StratifiedGroupKFold by account_id, 5 folds, seed 0",
     "metrics": {
-      "roc_auc": 0.9867,
-      "pr_auc": 0.9113,
-      "recall_at_precision": 0.8777,
-      "threshold": 0.2652,
-      "brier": 0.0098,
-      "mean_score": 0.0428,
+      "roc_auc": 0.9871,
+      "pr_auc": 0.9138,
+      "recall_at_precision": 0.8793,
+      "threshold": 0.263,
+      "brier": 0.0096,
+      "mean_score": 0.0427,
       "positive_rate": 0.042
     },
     "confidence_95_account_bootstrap": {
       "roc_auc": [
-        0.9654,
-        0.9927
+        0.9672,
+        0.993
       ],
       "pr_auc": [
-        0.7263,
-        0.9595
+        0.7335,
+        0.9608
       ],
       "recall_at_precision": [
-        0.5718,
-        0.9488
+        0.5763,
+        0.9485
       ]
     },
     "pr_auc_per_fold": [
-      0.9306,
-      0.9249,
-      0.925,
-      0.9148,
-      0.9317
+      0.9313,
+      0.9244,
+      0.9322,
+      0.9178,
+      0.9342
     ],
     "by_account_group": {
       "inside_suspicious_accounts": {
         "sessions": 654,
         "positives": 583,
         "positive_rate": 0.8914,
-        "roc_auc": 0.9348,
-        "pr_auc": 0.9913
+        "roc_auc": 0.9387,
+        "pr_auc": 0.9919
       },
       "outside_suspicious_accounts": {
         "sessions": 14714,
         "positives": 63,
         "positive_rate": 0.0043,
-        "roc_auc": 0.8855,
-        "pr_auc": 0.0942
+        "roc_auc": 0.8881,
+        "pr_auc": 0.0957
       }
     }
   }

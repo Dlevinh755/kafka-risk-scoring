@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 MODELS_DIR = ROOT / "models"
 
-MODEL_VERSION = "0.1.0"
+MODEL_VERSION = "0.2.0"
 SEED = 0
 N_SPLITS = 5
 N_BOOTSTRAP = 500
@@ -117,10 +117,12 @@ def run_experiments(X, y, splits) -> dict:
                          "balanced": evaluate(lambda: make_logistic(class_weight="balanced"))},
         "feature_groups": {
             "default": evaluate(lambda: make_logistic(default)),
+            "original_19_features": evaluate(lambda: make_logistic(F.ORIGINAL_GROUPS)),
             "without_time": evaluate(lambda: make_logistic(tuple(g for g in default if g != "time"))),
             "without_permission_count": evaluate(lambda: make_logistic(tuple(g for g in default if g != "perms_count"))),
             "with_permission_flags": evaluate(lambda: make_logistic(default + ("perms_flags",))),
             "with_app_version": evaluate(lambda: make_logistic(default + ("ua_version",))),
+            "with_categorical": evaluate(lambda: make_logistic(default + ("categorical",))),
             "numeric_columns_only": evaluate(lambda: make_logistic(("numeric",))),
         },
         "model_family": {"logistic_regression": evaluate(lambda: make_logistic()),

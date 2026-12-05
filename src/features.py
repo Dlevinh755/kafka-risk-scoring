@@ -28,16 +28,22 @@ NAN = float("nan")
 EPS = 1e-6  # keeps log() finite for values at 0
 
 # --- raw columns -------------------------------------------------------------------------------
-LOG_COLS = ["handshake_ms", "session_duration_s", "scan_duration_ms", "step_ratio"]  # right-skewed
-PLAIN_NUM_COLS = ["retry_count", "sensor_consistency", "visible_network_count", "ram_used_ratio", "battery_level"]
-OPTIONAL_COLS = {"sensor_consistency", "battery_level"}  # empty is normal for these two (about 4% and 7% in train)
+LOG_COLS = ["handshake_ms", "session_duration_s"]  # right-skewed, so the model sees their logarithm
+PLAIN_NUM_COLS = ["retry_count", "sensor_consistency", "visible_network_count"]
+OPTIONAL_COLS = {"sensor_consistency"}  # empty is normal for this one (about 4% in train)
 CAT_COLS = ["connection_type", "os_family", "app_build_channel"]
 PERMISSION_VOCAB = ["accounts", "camera", "contacts", "loc.coarse", "loc.fine",
                     "net.state", "phone.state", "sms", "storage.read", "wifi.state"]
 
+# Columns that are parsed so that ablations can add them back, but that the shipped model does not use: EDA section 12 shows
+# that step_ratio is a function of handshake_ms and session_duration_s, and that the others add nothing.
+EXTRA_LOG_COLS = ["scan_duration_ms", "step_ratio"]
+EXTRA_PLAIN_COLS = ["ram_used_ratio", "battery_level"]
+
 # --- feature groups (so an ablation can switch a group on or off) ---------------------------------
 GROUPS: dict[str, list[str]] = {
     "numeric": [f"log_{c}" for c in LOG_COLS] + PLAIN_NUM_COLS,
+    "numeric_extra": [f"log_{c}" for c in EXTRA_LOG_COLS] + EXTRA_PLAIN_COLS,
     "payload": ["n_sensors", "mean_var", "min_var"],
     "perms_count": ["n_perms"],
     "perms_flags": [f"perm_{p}" for p in PERMISSION_VOCAB],
@@ -46,9 +52,10 @@ GROUPS: dict[str, list[str]] = {
     "categorical": CAT_COLS,
 }
 CATEGORICAL_FEATURES = set(CAT_COLS) | {"ua_major"}
-DEFAULT_GROUPS = ("numeric", "payload", "perms_count", "time", "categorical")
+DEFAULT_GROUPS = ("numeric", "payload", "perms_count", "time")
+ORIGINAL_GROUPS = ("numeric", "numeric_extra", "payload", "perms_count", "time", "categorical")  # the first 19-feature set
 
-NUMERIC_RAW_COLS = LOG_COLS + PLAIN_NUM_COLS
+NUMERIC_RAW_COLS = LOG_COLS + PLAIN_NUM_COLS  # the raw numeric columns the shipped model reads
 
 
 def feature_columns(groups=DEFAULT_GROUPS) -> list[str]:
@@ -141,10 +148,10 @@ def normalize_category(v: Any) -> Any:
 # --- one record -> feature values -----------------------------------------------------------------------
 def featurize_row(rec: Mapping[str, Any]) -> dict[str, Any]:
     f: dict[str, Any] = {}
-    for c in LOG_COLS:
+    for c in LOG_COLS + EXTRA_LOG_COLS:
         x = to_float(rec.get(c))
         f[f"log_{c}"] = NAN if math.isnan(x) else math.log(max(x, 0.0) + EPS)
-    for c in PLAIN_NUM_COLS:
+    for c in PLAIN_NUM_COLS + EXTRA_PLAIN_COLS:
         f[c] = to_float(rec.get(c))
 
     payload = parse_payload(rec.get("sensor_payload")) or {}
@@ -172,7 +179,9 @@ def featurize_row(rec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def find_issues(rec: Mapping[str, Any]) -> list[str]:
-    """Why this record is degraded: fields the model uses that are missing or unreadable."""
+    """Why this record is degraded: fields the model uses that are missing or unreadable.
+
+    `client_ua` is checked too although it is not a model input: an unrecognised client string is a sign of a damaged record."""
     issues = []
 
     def check(col: str, blank_ok: bool = False, unreadable: str = "unreadable", is_readable=lambda v: True):
@@ -189,8 +198,6 @@ def find_issues(rec: Mapping[str, Any]) -> list[str]:
     check("client_ua", unreadable="format not recognised", is_readable=lambda v: parse_ua(v) is not None)
     for c in NUMERIC_RAW_COLS:
         check(c, blank_ok=c in OPTIONAL_COLS, unreadable="not a number", is_readable=lambda v: not math.isnan(to_float(v)))
-    for c in CAT_COLS:
-        check(c)
     return issues
 
 
