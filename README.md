@@ -17,7 +17,7 @@ Contents: [How to run it](#how-to-run-it) · [The model](#the-model) · [The pip
 | For | You need |
 |---|---|
 | `make run` (the full pipeline) | **Docker with Compose v2** (the daemon must be running), **`make`**, about 1 GB of disk for images, internet for the first run, and port 9092 free (or set `KAFKA_HOST_PORT`). No Python needed. On Windows run `make` from **Git Bash** |
-| `make run-local` (no Docker, no Kafka) | **Python 3.12** and internet for `pip`. The model is checked against the Python and library versions it was trained with, so another Python minor version is refused with a clear message |
+| `make run-local` (no Docker, no Kafka) | **Python 3.12** and internet for `pip`. The model is checked against the Python and library versions it was trained with, so another Python minor version is refused with a clear message. If your default `python3` is another version, run `make run-local PYTHON=python3.12`; on Debian and Ubuntu you also need the `python3.12-venv` package |
 
 ### Commands, in order
 
@@ -29,7 +29,7 @@ make run
 
 That is all. `make run` checks Docker, removes any previous run (containers, Kafka data, `output/*.jsonl`), builds one image, starts Kafka, creates the topic, replays `data/stream_sessions.csv` and scores it. Logs stay on the screen; **Ctrl+C stops everything**.
 
-The first run also pulls two images and builds the application image (on my connection: about 1 minute to build and half a minute to pull Kafka). Later runs reuse them.
+The first run also pulls two images and builds the application image. On a clean Ubuntu server with nothing cached it took **3 minutes 46 seconds** from `make run` to the summary (2 minutes 17 seconds to pull, build and start Kafka, then the 88-second replay). Later runs reuse the images.
 
 ### What you should see
 
@@ -50,7 +50,7 @@ The first run also pulls two images and builds the application image (on my conn
   completeness check        PASS (every stream session_id has exactly one result)
 ```
 
-5. The scorer keeps running, waiting for more messages, until you press Ctrl+C. It then finishes the message in hand, commits, and exits with code 0.
+5. The scorer keeps running, waiting for more messages, until you press Ctrl+C. It then finishes the message in hand, commits, and exits with code 0. (`make` then prints `Error 130` or `Interrupt`; that is just the Ctrl+C. Kafka itself exits with code 143, which is how it reports being stopped.)
 
 The 8 degraded records are the malformed rows in the stream file, two of each kind: missing `event_ts`, truncated `sensor_payload` JSON, `N/A` in `handshake_ms`, and `-` in `retry_count`. They are still scored (see [failure behaviour](#behaviour-under-failure)). The dead-letter file is empty on this data; `make inject-bad` shows it working.
 
@@ -129,9 +129,10 @@ docker compose run --rm --no-deps -e MODEL_PATH=/app/models/missing.joblib score
 | Environment | What was run | Result |
 |---|---|---|
 | Windows 11, Docker Desktop (Docker 29.3.1, Compose 5.1.1), Git Bash, GNU Make 4.4.1 | `make run`, `make summary`, `make inject-bad`, stop, kill and restart of the scorer, a wrong model path, 109 tests | Everything above behaves as described. `make run` takes about 110 seconds from the command to the summary once the images exist |
+| Ubuntu 22.04.5 LTS server, x86_64, 4 CPUs and 7.7 GB RAM, Docker 29.3.0, Compose 5.1.1, GNU Make 4.3, a fresh clone of this repository from GitHub, no images cached, a user in the `docker` group | `make run`, `make summary`, `make inject-bad`, kill, stop and restart of the scorer, a missing model, Ctrl+C | Everything above behaves as described, with the same counts. First run **3 min 46 s** to the summary. Files in `output/` belong to the user who ran `make`. `make run-local` is refused there with a clear message, because the default `python3` is 3.10 and `python3.12-venv` is not installed |
 | Linux (`python:3.12-slim` container: kernel 5.15, Python 3.12.16, GNU Make 4.4.1), without Docker inside | Pinned dependencies installed from scratch, `make test`, `make run-local` | 108 tests pass (the Kafka test skips itself), the model trained on Windows loads, and `make run-local` gives the same counts as above |
 
-Not verified: macOS, and a native Linux Docker engine at the time of writing. If `output/` is not writable on Linux, the containers run as the user who ran `make` (`LOCAL_UID`/`LOCAL_GID`); a user who is not in the `docker` group needs `sudo` or to be added.
+Not verified: macOS. If `output/` is not writable, the containers run as the user who ran `make` (`LOCAL_UID`/`LOCAL_GID`); a user who is not in the `docker` group needs `sudo` or to be added to it.
 
 ---
 

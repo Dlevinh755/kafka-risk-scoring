@@ -59,7 +59,8 @@ endif
 # ---- Local environment ---------------------------------------------------------------------------------------
 
 $(RUN_STAMP): requirements.txt
-	$(PYTHON) -m venv .venv
+	@$(PYTHON) -c "import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)" || { echo "The local environment needs Python 3.12 (found: $$($(PYTHON) --version 2>&1)). Use 'make run' (Docker), or install Python 3.12 and run: make run-local PYTHON=python3.12"; exit 1; }
+	$(PYTHON) -m venv .venv || { rm -rf .venv; echo "Could not create a virtual environment. On Debian or Ubuntu install it with: sudo apt install python3.12-venv"; exit 1; }
 	$(VENV_PY) -m pip install -r requirements.txt
 	$(VENV_PY) -c "open('$(RUN_STAMP)', 'w').close()"
 
